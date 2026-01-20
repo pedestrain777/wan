@@ -31,7 +31,10 @@ samples/
 *DS_Store
 google/
 Wan2.1-T2V-14B/
+# moved to /data/models/wan1.3b_checkpoint (out of repo)
 Wan2.1-T2V-1.3B/
 Wan2.1-I2V-14B-480P/
 Wan2.1-I2V-14B-720P/
 poetry.lock
+# 临时文件
+=*

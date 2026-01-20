@@ -18,6 +18,7 @@ import wan
 from wan.configs import MAX_AREA_CONFIGS, SIZE_CONFIGS, SUPPORTED_SIZES, WAN_CONFIGS
 from wan.utils.prompt_extend import DashScopePromptExpander, QwenPromptExpander
 from wan.utils.utils import cache_image, cache_video, str2bool
+from wan.utils.frame_sampling import resample_video_tensor
 
 
 EXAMPLE_PROMPT = {
@@ -175,6 +176,25 @@ def _parse_args():
         type=str,
         default=None,
         help="The file list of the source reference images. Separated by ','. Default None."
+    )
+    parser.add_argument(
+        "--out_fps",
+        type=float,
+        default=None,
+        help="Downsample output video to this fps (e.g., 8, 12). Default None (keep cfg.sample_fps).",
+    )
+    parser.add_argument(
+        "--frame_sample",
+        type=str,
+        default="uniform",
+        choices=["uniform", "random", "stratified_random"],
+        help="Frame sampling mode when out_fps is set.",
+    )
+    parser.add_argument(
+        "--frame_sample_seed",
+        type=int,
+        default=0,
+        help="Seed for random/stratified frame sampling.",
     )
     parser.add_argument(
         "--prompt",
@@ -562,6 +582,27 @@ def generate(args):
             suffix = '.png' if "t2i" in args.task else '.mp4'
             args.save_file = f"{args.task}_{args.size.replace('*','x') if sys.platform=='win32' else args.size}_{args.ulysses_size}_{args.ring_size}_{formatted_prompt}_{formatted_time}" + suffix
 
+        # 决定输出 fps，并在非 t2i 任务上根据需要下采样时间维
+        fps_src = getattr(cfg, "sample_fps", None)
+        fps_tgt = fps_src
+        if fps_src is not None and args.out_fps is not None:
+            fps_tgt = float(args.out_fps)
+            if fps_tgt > 0 and fps_tgt != float(fps_src) and "t2i" not in args.task:
+                original_T = video.shape[1]
+                video, idx = resample_video_tensor(
+                    video,
+                    fps_src=float(fps_src),
+                    fps_tgt=fps_tgt,
+                    mode=args.frame_sample,
+                    seed=args.frame_sample_seed,
+                )
+                logging.info(
+                    f"[FrameSample] src_T={original_T}, src_fps={fps_src}, "
+                    f"tgt_T={video.shape[1]}, tgt_fps={fps_tgt}, mode={args.frame_sample}"
+                )
+
+        target_fps = fps_tgt if fps_tgt is not None else cfg.sample_fps
+
         if "t2i" in args.task:
             logging.info(f"Saving generated image to {args.save_file}")
             cache_image(
@@ -571,11 +612,13 @@ def generate(args):
                 normalize=True,
                 value_range=(-1, 1))
         else:
-            logging.info(f"Saving generated video to {args.save_file}")
+            logging.info(
+                f"Saving generated video to {args.save_file} at {target_fps} fps"
+            )
             cache_video(
                 tensor=video[None],
                 save_file=args.save_file,
-                fps=cfg.sample_fps,
+                fps=target_fps,
                 nrow=1,
                 normalize=True,
                 value_range=(-1, 1))
